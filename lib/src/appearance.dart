@@ -49,6 +49,10 @@ class Appearance {
   int clockSize = 64, dateSize = 20;
   int clockColor = 0xffcdd6f4, dateColor = 0xffa6adc8;
   int clockX = 120, clockY = 120, dateX = 120, dateY = 174;
+  int statusWifiSize = 48, statusWifiColor = 0xffcdd6f4;
+  int statusWifiX = 120, statusWifiY = 32;
+  int statusCompanionSize = 48, statusCompanionColor = 0xff89dceb;
+  int statusCompanionX = 160, statusCompanionY = 32;
   String? wallpaperHash;
 
   Map<String, Object?> settingsJson() => {

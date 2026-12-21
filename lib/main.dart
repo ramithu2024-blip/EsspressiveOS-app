@@ -39,7 +39,8 @@ class _StudioState extends State<Studio> {
   Uint8List? wallpaper;
   String status = 'Ready · assets are generated locally';
   bool busy = false;
-  WifiPreviewState wifiState = WifiPreviewState.connected;
+  WifiPreviewState wifiState = WifiPreviewState.secured;
+  bool companionConnected = false;
 
   Future<void> pickFont(bool clock) async {
     final f = await openFile(
@@ -242,6 +243,65 @@ class _StudioState extends State<Studio> {
                 if (value != null) setState(() => wifiState = value);
               },
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Companion app connected (simulator)'),
+              value: companionConnected,
+              onChanged: (value) => setState(() => companionConnected = value),
+            ),
+            const Text(
+              'Status bar · no panels, borders, separators, or notifications',
+            ),
+            _statusColor('Wi-Fi icon colour', true),
+            _slider(
+              'Wi-Fi glyph size',
+              appearance.statusWifiSize.toDouble(),
+              24,
+              64,
+              (v) => setState(() => appearance.statusWifiSize = v.round()),
+              '${appearance.statusWifiSize}px font raster',
+            ),
+            _slider(
+              'Wi-Fi icon centre X',
+              appearance.statusWifiX.toDouble(),
+              0,
+              239,
+              (v) => setState(() => appearance.statusWifiX = v.round()),
+              '${appearance.statusWifiX}',
+            ),
+            _slider(
+              'Wi-Fi icon centre Y',
+              appearance.statusWifiY.toDouble(),
+              0,
+              239,
+              (v) => setState(() => appearance.statusWifiY = v.round()),
+              '${appearance.statusWifiY}',
+            ),
+            _statusColor('Companion icon colour', false),
+            _slider(
+              'Companion glyph size',
+              appearance.statusCompanionSize.toDouble(),
+              24,
+              64,
+              (v) => setState(() => appearance.statusCompanionSize = v.round()),
+              '${appearance.statusCompanionSize}px font raster',
+            ),
+            _slider(
+              'Companion icon centre X',
+              appearance.statusCompanionX.toDouble(),
+              0,
+              239,
+              (v) => setState(() => appearance.statusCompanionX = v.round()),
+              '${appearance.statusCompanionX}',
+            ),
+            _slider(
+              'Companion icon centre Y',
+              appearance.statusCompanionY.toDouble(),
+              0,
+              239,
+              (v) => setState(() => appearance.statusCompanionY = v.round()),
+              '${appearance.statusCompanionY}',
+            ),
             ListTile(
               title: const Text('Wi-Fi status icon font'),
               subtitle: Text(
@@ -367,6 +427,7 @@ class _StudioState extends State<Studio> {
             appearance: appearance,
             wallpaper: wallpaper,
             wifiState: wifiState,
+            companionConnected: companionConnected,
           ),
         );
         return box.maxWidth > 850
@@ -431,6 +492,48 @@ class _StudioState extends State<Studio> {
                 () => clock
                     ? appearance.clockColor = c
                     : appearance.dateColor = c,
+              );
+            }
+          },
+          icon: const Icon(Icons.palette_outlined),
+        ),
+      ],
+    ),
+  );
+  Widget _statusColor(String label, bool wifi) => ListTile(
+    contentPadding: EdgeInsets.zero,
+    title: Text(label),
+    trailing: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 22,
+          height: 22,
+          decoration: BoxDecoration(
+            color: Color(
+              wifi
+                  ? appearance.statusWifiColor
+                  : appearance.statusCompanionColor,
+            ),
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 8),
+        IconButton(
+          onPressed: () async {
+            final c = await showDialog<int>(
+              context: context,
+              builder: (_) => ColorDialog(
+                initial: wifi
+                    ? appearance.statusWifiColor
+                    : appearance.statusCompanionColor,
+              ),
+            );
+            if (c != null) {
+              setState(
+                () => wifi
+                    ? appearance.statusWifiColor = c
+                    : appearance.statusCompanionColor = c,
               );
             }
           },
@@ -517,11 +620,13 @@ class CircularPreview extends StatefulWidget {
   const CircularPreview({
     required this.appearance,
     required this.wifiState,
+    required this.companionConnected,
     this.wallpaper,
     super.key,
   });
   final Appearance appearance;
   final WifiPreviewState wifiState;
+  final bool companionConnected;
   final Uint8List? wallpaper;
   @override
   State<CircularPreview> createState() => _CircularPreviewState();
@@ -583,7 +688,12 @@ class _CircularPreviewState extends State<CircularPreview> {
       padding: const EdgeInsets.all(24),
       child: ClipOval(
         child: CustomPaint(
-          painter: PreviewPainter(widget.appearance, image, widget.wifiState),
+          painter: PreviewPainter(
+            widget.appearance,
+            image,
+            widget.wifiState,
+            widget.companionConnected,
+          ),
           child: const SizedBox.expand(),
         ),
       ),
@@ -592,10 +702,11 @@ class _CircularPreviewState extends State<CircularPreview> {
 }
 
 class PreviewPainter extends CustomPainter {
-  PreviewPainter(this.a, this.image, this.wifiState);
+  PreviewPainter(this.a, this.image, this.wifiState, this.companionConnected);
   final Appearance a;
   final ui.Image? image;
   final WifiPreviewState wifiState;
+  final bool companionConnected;
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
@@ -649,54 +760,40 @@ class PreviewPainter extends CustomPainter {
       _ => '2026-12-21',
     };
     draw(previewDate, a.dateX, a.dateY, a.dateSize, a.dateColor);
-    final bar = Rect.fromLTWH(
-      size.width * .12,
-      size.height * .08,
-      size.width * .76,
-      size.height * .12,
-    );
-    final cellW = bar.width / 3;
-    for (var i = 0; i < 3; i++) {
-      final r = Rect.fromLTWH(bar.left + cellW * i, bar.top, cellW, bar.height);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(r, const Radius.circular(5 * 1.0)),
-        Paint()..color = const Color(0xcc171923),
-      );
-      final label = [
-        'DEVICE',
-        wifiState.label.toUpperCase(),
-        wifiState == WifiPreviewState.connected ? 'SYNCED' : 'WAIT',
-      ];
-      final tp = TextPainter(
+    void drawStatusIcon(int codepoint, int x, int y, int px, int color) {
+      final icon = TextPainter(
         text: TextSpan(
-          text: label[i],
+          text: String.fromCharCode(codepoint),
           style: TextStyle(
-            fontSize: size.width * .026,
-            color: const Color(0xffcdd6f4),
-            fontWeight: FontWeight.w600,
+            fontFamily: 'FantasqueNerd',
+            fontSize: px * scale,
+            fontWeight: FontWeight.w700,
+            color: Color(color),
           ),
         ),
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: cellW - 4);
-      tp.paint(
+      )..layout();
+      icon.paint(
         canvas,
-        Offset(r.center.dx - tp.width / 2, r.bottom - tp.height - 2),
+        Offset(x * scale - icon.width / 2, y * scale - icon.height / 2),
       );
-      if (i == 0 || i == 1) {
-        final codepoint = i == 0 ? connection : wifiState.codepoint;
-        final icon = TextPainter(
-          text: TextSpan(
-            text: String.fromCharCode(codepoint),
-            style: TextStyle(
-              fontFamily: 'FantasqueNerd',
-              fontSize: size.width * .045,
-              color: Color(wifiState.color),
-            ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        icon.paint(canvas, Offset(r.center.dx - icon.width / 2, r.top + 1));
-      }
+    }
+
+    drawStatusIcon(
+      wifiState.codepoint,
+      a.statusWifiX,
+      a.statusWifiY,
+      a.statusWifiSize,
+      a.statusWifiColor,
+    );
+    if (companionConnected) {
+      drawStatusIcon(
+        connection,
+        a.statusCompanionX,
+        a.statusCompanionY,
+        a.statusCompanionSize,
+        a.statusCompanionColor,
+      );
     }
   }
 
@@ -705,12 +802,14 @@ class PreviewPainter extends CustomPainter {
 }
 
 enum WifiPreviewState {
-  connected('Connected', wifiSync, 0xffa6e3a1),
-  disconnected('Disconnected', wifiAlert, 0xfff38ba8),
-  configuring('Configuring', wifiCog, 0xfff9e2af);
+  connecting('Connecting', wifiSync),
+  secured('Connected · secured', wifiLock),
+  open('Connected · open', wifiLockOpen),
+  connected('Connected · security unknown', wifi),
+  error('Connection error', wifiAlert),
+  configuring('Configuration required', wifiCog);
 
-  const WifiPreviewState(this.label, this.codepoint, this.color);
+  const WifiPreviewState(this.label, this.codepoint);
   final String label;
   final int codepoint;
-  final int color;
 }

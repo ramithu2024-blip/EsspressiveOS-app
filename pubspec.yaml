@@ -58,6 +58,8 @@ flutter:
     - family: FantasqueNerd
       fonts:
         - asset: assets/fonts/FantasqueSansMNerdFontMono-Regular.ttf
+        - asset: assets/fonts/FantasqueSansMNerdFontMono-Bold.ttf
+          weight: 700
 
   # To add assets to your application, add an assets section, like this:
   # assets:

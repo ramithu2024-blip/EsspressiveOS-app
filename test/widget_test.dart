@@ -28,16 +28,25 @@ void main() {
       0xf1616,
     ]);
   });
-  test('simulator exposes the three Wi-Fi connection states', () {
-    expect(WifiPreviewState.values.map((state) => state.label), [
-      'Connected',
-      'Disconnected',
-      'Configuring',
-    ]);
-    expect(WifiPreviewState.connected.codepoint, wifiSync);
-    expect(WifiPreviewState.disconnected.codepoint, wifiAlert);
-    expect(WifiPreviewState.configuring.codepoint, wifiCog);
-  });
+  test(
+    'simulator exposes the requested Wi-Fi states and Nerd Font mapping',
+    () {
+      expect(WifiPreviewState.values.map((state) => state.label), [
+        'Connecting',
+        'Connected · secured',
+        'Connected · open',
+        'Connected · security unknown',
+        'Connection error',
+        'Configuration required',
+      ]);
+      expect(WifiPreviewState.connecting.codepoint, wifiSync);
+      expect(WifiPreviewState.secured.codepoint, wifiLock);
+      expect(WifiPreviewState.open.codepoint, wifiLockOpen);
+      expect(WifiPreviewState.connected.codepoint, wifi);
+      expect(WifiPreviewState.error.codepoint, wifiAlert);
+      expect(WifiPreviewState.configuring.codepoint, wifiCog);
+    },
+  );
   test('appearance settings are bounded schema-v1 values', () {
     final a = Appearance.defaults()
       ..clockX = 239
@@ -92,21 +101,32 @@ void main() {
         String.fromCharCodes(files['appearance-v1.json']!),
       ) as Map<String, dynamic>;
       final icons = manifest['icons'] as Map<String, dynamic>;
-      expect(manifest['icon_font'], 'FantasqueSansM Nerd Font fallback');
+      expect(manifest['icon_font'], 'FantasqueSansM Nerd Font Bold fallback');
       expect(icons.keys, iconNames);
+      expect(manifest['status_bar'], {
+        'wifi': {
+          'size': 48,
+          'color': '#cdd6f4',
+          'center_x': 120,
+          'center_y': 32,
+        },
+        'companion': {
+          'size': 48,
+          'color': '#89dceb',
+          'center_x': 160,
+          'center_y': 32,
+        },
+      });
       for (final entry in icons.entries) {
         final spec = entry.value as Map<String, dynamic>;
-        expect(
-          spec['persistent'],
-          {
-            'nf-md-wifi_sync',
-            'nf-md-wifi_alert',
-            'nf-md-wifi_cog',
-          }.contains(entry.key),
-        );
+        expect(spec['persistent'], isTrue);
         expect(spec['codepoint'], isA<int>());
         expect(files[spec['batch_url']], isNotNull);
         expect(files[spec['batch_url']]![5], 1);
+        final batch = files[spec['batch_url']]!;
+        expect(ByteData.sublistView(batch).getUint16(6, Endian.little), 48);
+        expect(batch[16], greaterThanOrEqualTo(20));
+        expect(batch[17], greaterThanOrEqualTo(20));
       }
     },
   );

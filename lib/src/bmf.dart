@@ -118,6 +118,7 @@ Future<Uint8List> buildBmfBytes(
   Uint8List fontData,
   int size, {
   List<int>? runes,
+  bool bold = false,
 }) async {
   final selectedGlyphs = runes ?? glyphs.runes.toList();
   final bmf2 = selectedGlyphs.any((rune) => rune > 0xffff);
@@ -164,7 +165,11 @@ Future<Uint8List> buildBmfBytes(
     final tp = TextPainter(
       text: TextSpan(
         text: ch,
-        style: TextStyle(fontFamily: loader.family, fontSize: size.toDouble()),
+        style: TextStyle(
+          fontFamily: loader.family,
+          fontSize: size.toDouble(),
+          fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+        ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
@@ -286,9 +291,9 @@ Future<Map<String, Uint8List>> buildAssets(
       iconFontMetadata = 'selected text font';
     } else {
       iconFontData = (await rootBundle.load(
-        'assets/fonts/FantasqueSansMNerdFontMono-Regular.ttf',
+        'assets/fonts/FantasqueSansMNerdFontMono-Bold.ttf',
       )).buffer.asUint8List();
-      iconFontMetadata = 'FantasqueSansM Nerd Font fallback';
+      iconFontMetadata = 'FantasqueSansM Nerd Font Bold fallback';
     }
   }
   String add(String prefix, Uint8List data) {
@@ -301,9 +306,17 @@ Future<Map<String, Uint8List>> buildAssets(
   add('font-clock', clock);
   add('font-date', date);
   for (var i = 0; i < iconGlyphs.length; i++) {
+    final iconSize = iconNames[i] == 'nf-md-connection'
+        ? a.statusCompanionSize
+        : a.statusWifiSize;
     add(
       'icon-${iconNames[i]}',
-      await buildBmfBytes(iconFontData, a.dateSize, runes: [iconGlyphs[i]]),
+      await buildBmfBytes(
+        iconFontData,
+        iconSize,
+        runes: [iconGlyphs[i]],
+        bold: true,
+      ),
     );
   }
   final manifest = {
@@ -311,18 +324,38 @@ Future<Map<String, Uint8List>> buildAssets(
     'wallpaper_url': wallpaper == null ? '' : add('wallpaper', wallpaper),
     'font_cache_limit_bytes': 1572864,
     'icon_font': iconFontMetadata,
+    'status_bar': {
+      'wifi': {
+        'size': a.statusWifiSize,
+        'color': Appearance.hex(a.statusWifiColor),
+        'center_x': a.statusWifiX,
+        'center_y': a.statusWifiY,
+      },
+      'companion': {
+        'size': a.statusCompanionSize,
+        'color': Appearance.hex(a.statusCompanionColor),
+        'center_x': a.statusCompanionX,
+        'center_y': a.statusCompanionY,
+      },
+    },
     'icons': {
       for (var i = 0; i < iconGlyphs.length; i++)
         iconNames[i]: {
           'codepoint': iconGlyphs[i],
-          'size': a.dateSize,
+          'size': iconNames[i] == 'nf-md-connection'
+              ? a.statusCompanionSize
+              : a.statusWifiSize,
           'batch_url': out.keys.firstWhere(
             (k) => k.startsWith('icon-${iconNames[i]}-'),
           ),
           'persistent': const {
+            'nf-md-wifi',
+            'nf-md-wifi_lock',
+            'nf-md-wifi_lock_open',
             'nf-md-wifi_sync',
             'nf-md-wifi_alert',
             'nf-md-wifi_cog',
+            'nf-md-connection',
           }.contains(iconNames[i]),
         },
     },
