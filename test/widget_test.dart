@@ -2,17 +2,51 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:esspressiveos_app/src/appearance.dart';
 import 'package:esspressiveos_app/src/bmf.dart';
 import 'package:esspressiveos_app/src/device_api.dart';
+import 'package:esspressiveos_app/main.dart' show WifiPreviewState;
 
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:convert';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('Wi-Fi icon codepoints match the Nerd Fonts mappings', () {
+    expect(wifi, 0xf05a9);
+    expect(wifiLock, 0xf16bf);
+    expect(wifiLockOpen, 0xf16c0);
+    expect(wifiSync, 0xf16c7);
+    expect(wifiAlert, 0xf16b5);
+    expect(wifiCog, 0xf16be);
+    expect(connection, 0xf1616);
+    expect(iconGlyphs, [
+      0xf05a9,
+      0xf16bf,
+      0xf16c0,
+      0xf16be,
+      0xf16b5,
+      0xf16c7,
+      0xf1616,
+    ]);
+  });
+  test('simulator exposes the three Wi-Fi connection states', () {
+    expect(WifiPreviewState.values.map((state) => state.label), [
+      'Connected',
+      'Disconnected',
+      'Configuring',
+    ]);
+    expect(WifiPreviewState.connected.codepoint, wifiSync);
+    expect(WifiPreviewState.disconnected.codepoint, wifiAlert);
+    expect(WifiPreviewState.configuring.codepoint, wifiCog);
+  });
   test('appearance settings are bounded schema-v1 values', () {
     final a = Appearance.defaults()
       ..clockX = 239
       ..dateColor = 0xff123abc;
     final json = a.settingsJson();
     expect(json['schema'], 1);
+    expect(json['timezone'], 'Etc/UTC');
+    a.timezone = 'Australia/Sydney';
+    expect(a.settingsJson()['timezone'], 'Australia/Sydney');
     expect((json['clock'] as Map)['center_x'], 239);
     expect((json['date'] as Map)['color'], '#123abc');
   });
@@ -31,4 +65,49 @@ void main() {
     expect(ByteData.sublistView(batch).getUint16(6, Endian.little), 20);
     expect(batch.length, greaterThan(12 + 12 * 11));
   });
+
+  test('supplementary Nerd Font glyphs use BMF2 uint32 records', () async {
+    const path = '/usr/share/fonts/TTF/FantasqueSansMNerdFontMono-Regular.ttf';
+    if (!File(path).existsSync()) return;
+    final batch = await buildBmf(path, 20, runes: iconGlyphs);
+    expect(String.fromCharCodes(batch.take(4)), 'BMF2');
+    expect(batch[4], 2);
+    expect(batch[5], 7);
+    final data = ByteData.sublistView(batch);
+    for (var i = 0; i < iconGlyphs.length; i++) {
+      expect(data.getUint32(12 + i * 13, Endian.little), iconGlyphs[i]);
+    }
+  });
+
+  test(
+    'bundled fallback produces firmware-shaped persistent icon batches',
+    () async {
+      const path = '/usr/share/fonts/TTF/FiraCode-Regular.ttf';
+      if (!File(path).existsSync()) return;
+      final a = Appearance.defaults()
+        ..clockFont = path
+        ..dateFont = path;
+      final files = await buildAssets(a, null);
+      final manifest = jsonDecode(
+        String.fromCharCodes(files['appearance-v1.json']!),
+      ) as Map<String, dynamic>;
+      final icons = manifest['icons'] as Map<String, dynamic>;
+      expect(manifest['icon_font'], 'FantasqueSansM Nerd Font fallback');
+      expect(icons.keys, iconNames);
+      for (final entry in icons.entries) {
+        final spec = entry.value as Map<String, dynamic>;
+        expect(
+          spec['persistent'],
+          {
+            'nf-md-wifi_sync',
+            'nf-md-wifi_alert',
+            'nf-md-wifi_cog',
+          }.contains(entry.key),
+        );
+        expect(spec['codepoint'], isA<int>());
+        expect(files[spec['batch_url']], isNotNull);
+        expect(files[spec['batch_url']]![5], 1);
+      }
+    },
+  );
 }

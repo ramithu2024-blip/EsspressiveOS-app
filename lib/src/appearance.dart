@@ -2,8 +2,48 @@ import 'dart:convert';
 
 class Appearance {
   Appearance.defaults();
+  static const timezones = <String>[
+    'Etc/UTC',
+    'America/Anchorage',
+    'America/Chicago',
+    'America/Denver',
+    'America/Los_Angeles',
+    'America/Mexico_City',
+    'America/New_York',
+    'America/Phoenix',
+    'America/Sao_Paulo',
+    'America/Toronto',
+    'America/Vancouver',
+    'Asia/Bangkok',
+    'Asia/Dubai',
+    'Asia/Hong_Kong',
+    'Asia/Kathmandu',
+    'Asia/Kolkata',
+    'Asia/Seoul',
+    'Asia/Shanghai',
+    'Asia/Singapore',
+    'Asia/Tokyo',
+    'Australia/Adelaide',
+    'Australia/Brisbane',
+    'Australia/Perth',
+    'Australia/Sydney',
+    'Europe/Berlin',
+    'Europe/Dublin',
+    'Europe/Helsinki',
+    'Europe/London',
+    'Europe/Moscow',
+    'Europe/Paris',
+    'Europe/Reykjavik',
+    'Africa/Johannesburg',
+    'Pacific/Auckland',
+    'Pacific/Honolulu',
+  ];
+  String timezone = 'Etc/UTC';
   String? clockFont;
   String? dateFont;
+  String? iconFont;
+  String? iconOverrideFont;
+  bool iconFontHasRequiredGlyphs = false;
   int clockSize = 64, dateSize = 20;
   int clockColor = 0xffcdd6f4, dateColor = 0xffa6adc8;
   int clockX = 120, clockY = 120, dateX = 120, dateY = 174;
@@ -11,6 +51,7 @@ class Appearance {
 
   Map<String, Object?> settingsJson() => {
     'schema': 1,
+    'timezone': timezone,
     'clock': {
       'size': clockSize,
       'color': hex(clockColor),

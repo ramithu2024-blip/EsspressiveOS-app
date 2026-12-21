@@ -39,6 +39,7 @@ class _StudioState extends State<Studio> {
   Uint8List? wallpaper;
   String status = 'Ready · assets are generated locally';
   bool busy = false;
+  WifiPreviewState wifiState = WifiPreviewState.connected;
 
   Future<void> pickFont(bool clock) async {
     final f = await openFile(
@@ -51,6 +52,28 @@ class _StudioState extends State<Studio> {
       () =>
           clock ? appearance.clockFont = f.path : appearance.dateFont = f.path,
     );
+  }
+
+  Future<void> pickIconFont() async {
+    final f = await openFile(
+      acceptedTypeGroups: [
+        const XTypeGroup(label: 'Font files', extensions: ['ttf', 'otf']),
+      ],
+    );
+    if (f == null) return;
+    try {
+      final data = await File(f.path).readAsBytes();
+      setState(() {
+        appearance.iconOverrideFont = f.path;
+        appearance.iconFontHasRequiredGlyphs = fontContainsRunes(
+          data,
+          iconGlyphs,
+        );
+        appearance.iconFont = f.path;
+      });
+    } catch (e) {
+      setState(() => status = 'Icon font error: $e');
+    }
   }
 
   Future<void> pickWallpaper() async {
@@ -141,8 +164,52 @@ class _StudioState extends State<Studio> {
               style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: appearance.timezone,
+              decoration: const InputDecoration(
+                labelText: 'Timezone (IANA)',
+                helperText: 'DST is applied automatically by the device',
+              ),
+              items: Appearance.timezones
+                  .map(
+                    (zone) => DropdownMenuItem(value: zone, child: Text(zone)),
+                  )
+                  .toList(),
+              onChanged: (zone) {
+                if (zone != null) setState(() => appearance.timezone = zone);
+              },
+            ),
             _fontCard('Clock', true),
             _fontCard('Date', false),
+            DropdownButtonFormField<WifiPreviewState>(
+              initialValue: wifiState,
+              decoration: const InputDecoration(
+                labelText: 'Simulator Wi-Fi status',
+              ),
+              items: WifiPreviewState.values
+                  .map(
+                    (value) => DropdownMenuItem(
+                      value: value,
+                      child: Text(value.label),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) {
+                if (value != null) setState(() => wifiState = value);
+              },
+            ),
+            ListTile(
+              title: const Text('Wi-Fi status icon font'),
+              subtitle: Text(
+                appearance.iconOverrideFont == null
+                    ? 'Automatic: text font if complete, otherwise FantasqueSansM Nerd Font'
+                    : '${appearance.iconOverrideFont!.split(Platform.pathSeparator).last} · ${appearance.iconFontHasRequiredGlyphs ? 'all icons found' : 'missing glyphs; fallback used'}',
+              ),
+              trailing: OutlinedButton(
+                onPressed: pickIconFont,
+                child: const Text('Override'),
+              ),
+            ),
             ListTile(
               title: const Text('Wallpaper'),
               subtitle: Text(
@@ -226,6 +293,25 @@ class _StudioState extends State<Studio> {
             const SizedBox(height: 12),
             Text(status, style: Theme.of(context).textTheme.bodySmall),
             const SizedBox(height: 12),
+            const Text('Official Nerd Font glyph gallery'),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: List.generate(iconGlyphs.length, (i) {
+                return Tooltip(
+                  message:
+                      '${iconNames[i]} · U+${iconGlyphs[i].toRadixString(16).toUpperCase()}',
+                  child: Text(
+                    String.fromCharCode(iconGlyphs[i]),
+                    style: const TextStyle(
+                      fontFamily: 'FantasqueNerd',
+                      fontSize: 28,
+                    ),
+                  ),
+                );
+              }),
+            ),
+            const SizedBox(height: 12),
             const Text(
               'Wi-Fi credentials are never requested, stored, or transmitted.',
               style: TextStyle(color: Colors.tealAccent),
@@ -233,7 +319,11 @@ class _StudioState extends State<Studio> {
           ],
         );
         final preview = Center(
-          child: CircularPreview(appearance: appearance, wallpaper: wallpaper),
+          child: CircularPreview(
+            appearance: appearance,
+            wallpaper: wallpaper,
+            wifiState: wifiState,
+          ),
         );
         return box.maxWidth > 850
             ? Row(
@@ -380,8 +470,14 @@ class _ColorDialogState extends State<ColorDialog> {
 }
 
 class CircularPreview extends StatefulWidget {
-  const CircularPreview({required this.appearance, this.wallpaper, super.key});
+  const CircularPreview({
+    required this.appearance,
+    required this.wifiState,
+    this.wallpaper,
+    super.key,
+  });
   final Appearance appearance;
+  final WifiPreviewState wifiState;
   final Uint8List? wallpaper;
   @override
   State<CircularPreview> createState() => _CircularPreviewState();
@@ -443,7 +539,7 @@ class _CircularPreviewState extends State<CircularPreview> {
       padding: const EdgeInsets.all(24),
       child: ClipOval(
         child: CustomPaint(
-          painter: PreviewPainter(widget.appearance, image),
+          painter: PreviewPainter(widget.appearance, image, widget.wifiState),
           child: const SizedBox.expand(),
         ),
       ),
@@ -452,9 +548,10 @@ class _CircularPreviewState extends State<CircularPreview> {
 }
 
 class PreviewPainter extends CustomPainter {
-  PreviewPainter(this.a, this.image);
+  PreviewPainter(this.a, this.image, this.wifiState);
   final Appearance a;
   final ui.Image? image;
+  final WifiPreviewState wifiState;
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
@@ -492,8 +589,68 @@ class PreviewPainter extends CustomPainter {
 
     draw('12:34', a.clockX, a.clockY, a.clockSize, a.clockColor);
     draw('MON 21 DEC', a.dateX, a.dateY, a.dateSize, a.dateColor);
+    final bar = Rect.fromLTWH(
+      size.width * .12,
+      size.height * .08,
+      size.width * .76,
+      size.height * .12,
+    );
+    final cellW = bar.width / 3;
+    for (var i = 0; i < 3; i++) {
+      final r = Rect.fromLTWH(bar.left + cellW * i, bar.top, cellW, bar.height);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(r, const Radius.circular(5 * 1.0)),
+        Paint()..color = const Color(0xcc171923),
+      );
+      final label = [
+        'DEVICE',
+        wifiState.label.toUpperCase(),
+        wifiState == WifiPreviewState.connected ? 'SYNCED' : 'WAIT',
+      ];
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label[i],
+          style: TextStyle(
+            fontSize: size.width * .026,
+            color: const Color(0xffcdd6f4),
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: cellW - 4);
+      tp.paint(
+        canvas,
+        Offset(r.center.dx - tp.width / 2, r.bottom - tp.height - 2),
+      );
+      if (i == 0 || i == 1) {
+        final codepoint = i == 0 ? connection : wifiState.codepoint;
+        final icon = TextPainter(
+          text: TextSpan(
+            text: String.fromCharCode(codepoint),
+            style: TextStyle(
+              fontFamily: 'FantasqueNerd',
+              fontSize: size.width * .045,
+              color: Color(wifiState.color),
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        icon.paint(canvas, Offset(r.center.dx - icon.width / 2, r.top + 1));
+      }
+    }
   }
 
   @override
   bool shouldRepaint(covariant PreviewPainter old) => true;
+}
+
+enum WifiPreviewState {
+  connected('Connected', wifiSync, 0xffa6e3a1),
+  disconnected('Disconnected', wifiAlert, 0xfff38ba8),
+  configuring('Configuring', wifiCog, 0xfff9e2af);
+
+  const WifiPreviewState(this.label, this.codepoint, this.color);
+  final String label;
+  final int codepoint;
+  final int color;
 }

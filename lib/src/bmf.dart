@@ -11,14 +11,112 @@ import 'package:flutter/services.dart';
 import 'appearance.dart';
 
 const glyphs = '0123456789:-';
+const wifi = 0xf05a9;
+const wifiLock = 0xf16bf;
+const wifiLockOpen = 0xf16c0;
+const wifiCog = 0xf16be;
+const wifiAlert = 0xf16b5;
+const wifiSync = 0xf16c7;
+const connection = 0xf1616;
+const iconNames = <String>[
+  'nf-md-wifi',
+  'nf-md-wifi_lock',
+  'nf-md-wifi_lock_open',
+  'nf-md-wifi_cog',
+  'nf-md-wifi_alert',
+  'nf-md-wifi_sync',
+  'nf-md-connection',
+];
+const iconGlyphs = <int>[
+  wifi,
+  wifiLock,
+  wifiLockOpen,
+  wifiCog,
+  wifiAlert,
+  wifiSync,
+  connection,
+];
+
+/// Reads Unicode coverage from the SFNT cmap table (formats 4 and 12).
+bool fontContainsRunes(Uint8List data, Iterable<int> wanted) {
+  final d = ByteData.sublistView(data);
+  int u16(int p) => d.getUint16(p);
+  int u32(int p) => d.getUint32(p);
+  if (data.length < 12) return false;
+  final tables = u16(4);
+  var cmap = -1;
+  for (var i = 0; i < tables; i++) {
+    final p = 12 + i * 16;
+    if (p + 16 > data.length) return false;
+    if (String.fromCharCodes(data.sublist(p, p + 4)) == 'cmap') {
+      cmap = u32(p + 8);
+    }
+  }
+  if (cmap < 0 || cmap + 4 > data.length) return false;
+  final count = u16(cmap + 2);
+  final subtables = <int>[];
+  for (var i = 0; i < count; i++) {
+    final p = cmap + 4 + i * 8;
+    if (p + 8 <= data.length) subtables.add(cmap + u32(p + 4));
+  }
+  bool has(int rune) {
+    for (final p in subtables) {
+      if (p + 2 > data.length) continue;
+      final format = u16(p);
+      if (format == 12 && p + 16 <= data.length) {
+        final n = u32(p + 12);
+        for (var i = 0; i < n; i++) {
+          final g = p + 16 + i * 12;
+          if (g + 12 > data.length) break;
+          if (rune >= u32(g) && rune <= u32(g + 4)) return u32(g + 8) != 0;
+        }
+      } else if (format == 4 && rune <= 0xffff && p + 14 <= data.length) {
+        final n = u16(p + 6) ~/ 2;
+        final end = p + 14;
+        final starts = end + n * 2 + 2;
+        final deltas = starts + n * 2;
+        final offsets = deltas + n * 2;
+        for (var i = 0; i < n; i++) {
+          final e = u16(end + i * 2), s = u16(starts + i * 2);
+          if (rune < s || rune > e) continue;
+          final delta = d.getInt16(deltas + i * 2);
+          final ro = u16(offsets + i * 2);
+          if (ro == 0) return ((rune + delta) & 0xffff) != 0;
+          final glyphPos = offsets + i * 2 + ro + (rune - s) * 2;
+          return glyphPos + 2 <= data.length &&
+              ((u16(glyphPos) + delta) & 0xffff) != 0;
+        }
+      }
+    }
+    return false;
+  }
+
+  return wanted.every(has);
+}
 
 /// BMF1: the exact version-1 12-byte header / 11-byte record format used by firmware.
-Future<Uint8List> buildBmf(String fontPath, int size) async {
+Future<Uint8List> buildBmf(
+  String fontPath,
+  int size, {
+  List<int>? runes,
+}) async {
+  final selectedGlyphs = runes ?? glyphs.runes.toList();
   final font = File(fontPath);
   if (!await font.exists()) {
     throw FileSystemException('Font file not found', fontPath);
   }
   final fontData = await font.readAsBytes();
+  return buildBmfBytes(fontData, size, runes: selectedGlyphs);
+}
+
+Future<Uint8List> buildBmfBytes(
+  Uint8List fontData,
+  int size, {
+  List<int>? runes,
+}) async {
+  final selectedGlyphs = runes ?? glyphs.runes.toList();
+  final bmf2 = selectedGlyphs.any((rune) => rune > 0xffff);
+  final recordSize = bmf2 ? 13 : 11;
   final loader =
       FontLoader(
         'LocalBmf${sha256.convert(fontData).toString().substring(0, 12)}',
@@ -33,8 +131,8 @@ Future<Uint8List> buildBmf(String fontPath, int size) async {
       );
   await loader.load();
   final records = BytesBuilder(), bitmaps = BytesBuilder();
-  var offset = 12 + glyphs.length * 11;
-  for (final rune in glyphs.runes) {
+  var offset = 12 + selectedGlyphs.length * recordSize;
+  for (final rune in selectedGlyphs) {
     final ch = String.fromCharCode(rune);
     final tp = TextPainter(
       text: TextSpan(
@@ -77,15 +175,24 @@ Future<Uint8List> buildBmf(String fontPath, int size) async {
       final alpha = (rgba[src] * 15 / 255).round();
       packed[i ~/ 2] |= alpha << (i.isEven ? 4 : 0);
     }
-    final rec = ByteData(11)
-      ..setUint16(0, rune, Endian.little)
-      ..setUint8(2, width)
-      ..setUint8(3, height)
-      ..setInt8(4, left - 2)
-      ..setInt8(5, top - (baseline.round() + 2))
-      ..setUint8(6, tp.width.round().clamp(0, 255))
-      ..setUint16(7, offset, Endian.little)
-      ..setUint16(9, packed.length, Endian.little);
+    final rec = ByteData(recordSize);
+    var field = 0;
+    if (bmf2) {
+      rec.setUint32(field, rune, Endian.little);
+      field += 4;
+    } else {
+      rec.setUint16(field, rune, Endian.little);
+      field += 2;
+    }
+    rec
+      ..setUint8(field++, width)
+      ..setUint8(field++, height)
+      ..setInt8(field++, left - 2)
+      ..setInt8(field++, top - (baseline.round() + 2))
+      ..setUint8(field++, tp.width.round().clamp(0, 255))
+      ..setUint16(field, offset, Endian.little);
+    field += 2;
+    rec.setUint16(field, packed.length, Endian.little);
     records.add(rec.buffer.asUint8List());
     bitmaps.add(packed);
     offset += packed.length;
@@ -98,9 +205,9 @@ Future<Uint8List> buildBmf(String fontPath, int size) async {
     ..setUint8(0, 66)
     ..setUint8(1, 77)
     ..setUint8(2, 70)
-    ..setUint8(3, 49)
-    ..setUint8(4, 1)
-    ..setUint8(5, glyphs.length)
+    ..setUint8(3, bmf2 ? 50 : 49)
+    ..setUint8(4, bmf2 ? 2 : 1)
+    ..setUint8(5, selectedGlyphs.length)
     ..setUint16(6, size, Endian.little)
     ..setUint32(8, _crc32(body), Endian.little);
   return Uint8List.fromList([...header.buffer.asUint8List(), ...body]);
@@ -129,6 +236,34 @@ Future<Map<String, Uint8List>> buildAssets(
   final out = <String, Uint8List>{};
   final clock = await buildBmf(a.clockFont!, a.clockSize);
   final date = await buildBmf(a.dateFont!, a.dateSize);
+  var iconPath = a.iconOverrideFont;
+  if (iconPath != null &&
+      !fontContainsRunes(await File(iconPath).readAsBytes(), iconGlyphs)) {
+    throw StateError(
+      'The explicit icon-font override does not contain all required Nerd Font glyphs.',
+    );
+  }
+  Uint8List iconFontData;
+  String iconFontMetadata;
+  if (iconPath != null) {
+    iconFontData = await File(iconPath).readAsBytes();
+    iconFontMetadata = 'explicit icon-font override';
+  } else {
+    final clockData = await File(a.clockFont!).readAsBytes();
+    final dateData = await File(a.dateFont!).readAsBytes();
+    if (fontContainsRunes(clockData, iconGlyphs)) {
+      iconFontData = clockData;
+      iconFontMetadata = 'selected text font';
+    } else if (fontContainsRunes(dateData, iconGlyphs)) {
+      iconFontData = dateData;
+      iconFontMetadata = 'selected text font';
+    } else {
+      iconFontData = (await rootBundle.load(
+        'assets/fonts/FantasqueSansMNerdFontMono-Regular.ttf',
+      )).buffer.asUint8List();
+      iconFontMetadata = 'FantasqueSansM Nerd Font fallback';
+    }
+  }
   String add(String prefix, Uint8List data) {
     final name =
         '$prefix-${sha256.convert(data)}.${prefix == 'wallpaper' ? 'rgb565be' : 'bmf'}';
@@ -138,10 +273,32 @@ Future<Map<String, Uint8List>> buildAssets(
 
   add('font-clock', clock);
   add('font-date', date);
+  for (var i = 0; i < iconGlyphs.length; i++) {
+    add(
+      'icon-${iconNames[i]}',
+      await buildBmfBytes(iconFontData, a.dateSize, runes: [iconGlyphs[i]]),
+    );
+  }
   final manifest = {
     'schema': 1,
     'wallpaper_url': wallpaper == null ? '' : add('wallpaper', wallpaper),
     'font_cache_limit_bytes': 1572864,
+    'icon_font': iconFontMetadata,
+    'icons': {
+      for (var i = 0; i < iconGlyphs.length; i++)
+        iconNames[i]: {
+          'codepoint': iconGlyphs[i],
+          'size': a.dateSize,
+          'batch_url': out.keys.firstWhere(
+            (k) => k.startsWith('icon-${iconNames[i]}-'),
+          ),
+          'persistent': const {
+            'nf-md-wifi_sync',
+            'nf-md-wifi_alert',
+            'nf-md-wifi_cog',
+          }.contains(iconNames[i]),
+        },
+    },
     'clock': {
       'family': a.clockFont?.split(Platform.pathSeparator).last ?? 'Sans',
       'weight': 'Regular',
