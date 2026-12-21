@@ -39,6 +39,8 @@ class Appearance {
     'Pacific/Honolulu',
   ];
   String timezone = 'Etc/UTC';
+  bool clock24Hour = true;
+  String dateFormat = '%Y-%m-%d';
   String? clockFont;
   String? dateFont;
   String? iconFont;
@@ -52,6 +54,8 @@ class Appearance {
   Map<String, Object?> settingsJson() => {
     'schema': 1,
     'timezone': timezone,
+    'clock_format': clock24Hour ? '24h' : '12h',
+    'date_format': dateFormat,
     'clock': {
       'size': clockSize,
       'color': hex(clockColor),

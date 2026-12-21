@@ -179,6 +179,50 @@ class _StudioState extends State<Studio> {
                 if (zone != null) setState(() => appearance.timezone = zone);
               },
             ),
+            DropdownButtonFormField<bool>(
+              initialValue: appearance.clock24Hour,
+              decoration: const InputDecoration(labelText: 'Clock format'),
+              items: const [
+                DropdownMenuItem(value: true, child: Text('24-hour')),
+                DropdownMenuItem(
+                  value: false,
+                  child: Text('12-hour with AM/PM'),
+                ),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => appearance.clock24Hour = value);
+                }
+              },
+            ),
+            DropdownButtonFormField<String>(
+              initialValue: appearance.dateFormat,
+              decoration: const InputDecoration(labelText: 'Date format'),
+              items: const [
+                DropdownMenuItem(value: '%Y-%m-%d', child: Text('YYYY-MM-DD')),
+                DropdownMenuItem(value: '%d/%m/%Y', child: Text('DD/MM/YYYY')),
+                DropdownMenuItem(value: '%m/%d/%Y', child: Text('MM/DD/YYYY')),
+                DropdownMenuItem(value: '%d.%m.%Y', child: Text('DD.MM.YYYY')),
+                DropdownMenuItem(
+                  value: '%b %d, %Y',
+                  child: Text('Mon DD, YYYY'),
+                ),
+                DropdownMenuItem(value: '%d %b %Y', child: Text('DD Mon YYYY')),
+                DropdownMenuItem(
+                  value: '%A, %B %d',
+                  child: Text('Weekday, Month DD'),
+                ),
+                DropdownMenuItem(
+                  value: '%a %d %b',
+                  child: Text('Weekday DD Mon'),
+                ),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => appearance.dateFormat = value);
+                }
+              },
+            ),
             _fontCard('Clock', true),
             _fontCard('Date', false),
             DropdownButtonFormField<WifiPreviewState>(
@@ -587,8 +631,24 @@ class PreviewPainter extends CustomPainter {
       );
     }
 
-    draw('12:34', a.clockX, a.clockY, a.clockSize, a.clockColor);
-    draw('MON 21 DEC', a.dateX, a.dateY, a.dateSize, a.dateColor);
+    draw(
+      a.clock24Hour ? '13:34' : '01:34 PM',
+      a.clockX,
+      a.clockY,
+      a.clockSize,
+      a.clockColor,
+    );
+    final previewDate = switch (a.dateFormat) {
+      '%d/%m/%Y' => '21/12/2026',
+      '%m/%d/%Y' => '12/21/2026',
+      '%d.%m.%Y' => '21.12.2026',
+      '%b %d, %Y' => 'Dec 21, 2026',
+      '%d %b %Y' => '21 Dec 2026',
+      '%A, %B %d' => 'Monday, December 21',
+      '%a %d %b' => 'Mon 21 Dec',
+      _ => '2026-12-21',
+    };
+    draw(previewDate, a.dateX, a.dateY, a.dateSize, a.dateColor);
     final bar = Rect.fromLTWH(
       size.width * .12,
       size.height * .08,

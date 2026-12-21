@@ -10,7 +10,10 @@ import 'package:flutter/services.dart';
 
 import 'appearance.dart';
 
-const glyphs = '0123456789:-';
+const clockGlyphs = '0123456789:AMP ';
+const dateGlyphs =
+    '0123456789:-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz, ';
+const glyphs = dateGlyphs;
 const wifi = 0xf05a9;
 const wifiLock = 0xf16bf;
 const wifiLockOpen = 0xf16c0;
@@ -99,8 +102,10 @@ Future<Uint8List> buildBmf(
   String fontPath,
   int size, {
   List<int>? runes,
+  bool clockFace = false,
 }) async {
-  final selectedGlyphs = runes ?? glyphs.runes.toList();
+  final selectedGlyphs =
+      runes ?? (clockFace ? clockGlyphs.runes.toList() : glyphs.runes.toList());
   final font = File(fontPath);
   if (!await font.exists()) {
     throw FileSystemException('Font file not found', fontPath);
@@ -134,6 +139,28 @@ Future<Uint8List> buildBmfBytes(
   var offset = 12 + selectedGlyphs.length * recordSize;
   for (final rune in selectedGlyphs) {
     final ch = String.fromCharCode(rune);
+    if (ch == ' ') {
+      final rec = ByteData(recordSize);
+      var field = 0;
+      if (bmf2) {
+        rec.setUint32(field, rune, Endian.little);
+        field += 4;
+      } else {
+        rec.setUint16(field, rune, Endian.little);
+        field += 2;
+      }
+      rec.setUint8(field++, 1);
+      rec.setUint8(field++, 1);
+      rec.setInt8(field++, 0);
+      rec.setInt8(field++, 0);
+      rec.setUint8(field++, (size * 0.34).round().clamp(1, 255));
+      rec.setUint16(field++, offset, Endian.little);
+      rec.setUint16(field, 1, Endian.little);
+      records.add(rec.buffer.asUint8List());
+      bitmaps.add([0]);
+      offset++;
+      continue;
+    }
     final tp = TextPainter(
       text: TextSpan(
         text: ch,
@@ -234,7 +261,7 @@ Future<Map<String, Uint8List>> buildAssets(
     );
   }
   final out = <String, Uint8List>{};
-  final clock = await buildBmf(a.clockFont!, a.clockSize);
+  final clock = await buildBmf(a.clockFont!, a.clockSize, clockFace: true);
   final date = await buildBmf(a.dateFont!, a.dateSize);
   var iconPath = a.iconOverrideFont;
   if (iconPath != null &&

@@ -55,15 +55,15 @@ void main() {
     expect(() => DeviceApi(Uri.parse('http://192.0.2.1')), throwsArgumentError);
   });
 
-  test('local font is encoded as a valid BMF1 twelve-glyph batch', () async {
+  test('local font includes the configured time and date repertoire', () async {
     const path = '/usr/share/fonts/TTF/FiraCode-Regular.ttf';
     if (!File(path).existsSync()) return;
     final batch = await buildBmf(path, 20);
     expect(String.fromCharCodes(batch.take(4)), 'BMF1');
     expect(batch[4], 1);
-    expect(batch[5], 12);
+    expect(batch[5], dateGlyphs.runes.length);
     expect(ByteData.sublistView(batch).getUint16(6, Endian.little), 20);
-    expect(batch.length, greaterThan(12 + 12 * 11));
+    expect(batch.length, greaterThan(12 + dateGlyphs.runes.length * 11));
   });
 
   test('supplementary Nerd Font glyphs use BMF2 uint32 records', () async {
