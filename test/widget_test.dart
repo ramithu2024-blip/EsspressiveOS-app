@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:esspressiveos_app/src/appearance.dart';
-import 'package:esspressiveos_app/src/bmf.dart';
-import 'package:esspressiveos_app/src/device_api.dart';
-import 'package:esspressiveos_app/main.dart' show WifiPreviewState;
+import 'package:espos_tether/src/appearance.dart';
+import 'package:espos_tether/src/bmf.dart';
+import 'package:espos_tether/src/device_api.dart';
+import 'package:espos_tether/main.dart' show WifiPreviewState;
 
 import 'dart:io';
 import 'dart:typed_data';
@@ -96,23 +96,34 @@ void main() {
       final a = Appearance.defaults()
         ..clockFont = path
         ..dateFont = path;
-      final files = await buildAssets(a, null);
+      const base = 'https://assets.example.org/v2';
+      final files = await buildAssets(a, null, assetBaseUrl: base);
       final manifest = jsonDecode(
         String.fromCharCodes(files['appearance-v1.json']!),
       ) as Map<String, dynamic>;
       final icons = manifest['icons'] as Map<String, dynamic>;
       expect(manifest['icon_font'], 'FantasqueSansM Nerd Font Bold fallback');
+      expect(manifest['palette_url'], '$base/palette.json');
+      final palette = jsonDecode(
+        String.fromCharCodes(files['palette.json']!),
+      ) as Map<String, dynamic>;
+      expect(palette['schema'], 1);
+      final colors = palette['colors'] as Map<String, dynamic>;
+      expect(colors.keys, ['clock', 'date', 'wifi', 'companion']);
+      for (final url in colors.values) {
+        expect(url, startsWith('$base/'));
+        final resource = files[url.toString().split('/').last]!;
+        expect(jsonDecode(String.fromCharCodes(resource)), {
+          'schema': 1,
+          'value': matches(RegExp(r'^#[0-9A-F]{6}$')),
+        });
+      }
       expect(icons.keys, iconNames);
       expect(manifest['status_bar'], {
-        'wifi': {
-          'size': 48,
-          'color': '#cdd6f4',
-          'center_x': 120,
-          'center_y': 32,
-        },
+        'wifi': {'size': 48, 'color': 'wifi', 'center_x': 120, 'center_y': 32},
         'companion': {
           'size': 48,
-          'color': '#89dceb',
+          'color': 'companion',
           'center_x': 160,
           'center_y': 32,
         },
@@ -121,9 +132,8 @@ void main() {
         final spec = entry.value as Map<String, dynamic>;
         expect(spec['persistent'], isTrue);
         expect(spec['codepoint'], isA<int>());
-        expect(files[spec['batch_url']], isNotNull);
-        expect(files[spec['batch_url']]![5], 1);
-        final batch = files[spec['batch_url']]!;
+        final batch = files[spec['batch_url'].toString().split('/').last]!;
+        expect(batch[5], 1);
         expect(ByteData.sublistView(batch).getUint16(6, Endian.little), 48);
         expect(batch[16], greaterThanOrEqualTo(20));
         expect(batch[17], greaterThanOrEqualTo(20));

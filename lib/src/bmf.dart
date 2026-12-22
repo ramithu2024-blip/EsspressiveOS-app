@@ -258,8 +258,14 @@ int _crc32(List<int> bytes) {
 
 Future<Map<String, Uint8List>> buildAssets(
   Appearance a,
-  Uint8List? wallpaper,
-) async {
+  Uint8List? wallpaper, {
+  String assetBaseUrl = 'https://raw.githubusercontent.com/ramithu2024-blip/EsspressiveOS-assets/main',
+}) async {
+  final base = assetBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+  final baseUri = Uri.tryParse(base);
+  if (baseUri == null || baseUri.scheme != 'https' || baseUri.host.isEmpty) {
+    throw ArgumentError.value(assetBaseUrl, 'assetBaseUrl', 'must be HTTPS');
+  }
   if (a.clockFont == null || a.dateFont == null) {
     throw StateError(
       'Import both a clock font and a date font before exporting.',
@@ -300,11 +306,30 @@ Future<Map<String, Uint8List>> buildAssets(
     final name =
         '$prefix-${sha256.convert(data)}.${prefix == 'wallpaper' ? 'rgb565be' : 'bmf'}';
     out[name] = data;
-    return name;
+    return '$base/$name';
+  }
+
+  String addColorResource(String key, int color) {
+    final value = Appearance.hex(color).toUpperCase();
+    final bytes = Uint8List.fromList(
+      utf8.encode(
+        const JsonEncoder.withIndent('  ')
+            .convert({'schema': 1, 'value': value}),
+      ),
+    );
+    final name = 'color-$key-${sha256.convert(bytes)}.json';
+    out[name] = bytes;
+    return '$base/$name';
   }
 
   add('font-clock', clock);
   add('font-date', date);
+  final palette = <String, String>{
+    'clock': addColorResource('clock', a.clockColor),
+    'date': addColorResource('date', a.dateColor),
+    'wifi': addColorResource('wifi', a.statusWifiColor),
+    'companion': addColorResource('companion', a.statusCompanionColor),
+  };
   for (var i = 0; i < iconGlyphs.length; i++) {
     final iconSize = iconNames[i] == 'nf-md-connection'
         ? a.statusCompanionSize
@@ -321,19 +346,20 @@ Future<Map<String, Uint8List>> buildAssets(
   }
   final manifest = {
     'schema': 1,
+    'palette_url': '$base/palette.json',
     'wallpaper_url': wallpaper == null ? '' : add('wallpaper', wallpaper),
     'font_cache_limit_bytes': 1572864,
     'icon_font': iconFontMetadata,
     'status_bar': {
       'wifi': {
         'size': a.statusWifiSize,
-        'color': Appearance.hex(a.statusWifiColor),
+        'color': 'wifi',
         'center_x': a.statusWifiX,
         'center_y': a.statusWifiY,
       },
       'companion': {
         'size': a.statusCompanionSize,
-        'color': Appearance.hex(a.statusCompanionColor),
+        'color': 'companion',
         'center_x': a.statusCompanionX,
         'center_y': a.statusCompanionY,
       },
@@ -345,9 +371,8 @@ Future<Map<String, Uint8List>> buildAssets(
           'size': iconNames[i] == 'nf-md-connection'
               ? a.statusCompanionSize
               : a.statusWifiSize,
-          'batch_url': out.keys.firstWhere(
-            (k) => k.startsWith('icon-${iconNames[i]}-'),
-          ),
+          'batch_url':
+              '$base/${out.keys.firstWhere((k) => k.startsWith('icon-${iconNames[i]}-'))}',
           'persistent': const {
             'nf-md-wifi',
             'nf-md-wifi_lock',
@@ -363,29 +388,31 @@ Future<Map<String, Uint8List>> buildAssets(
       'family': a.clockFont?.split(Platform.pathSeparator).last ?? 'Sans',
       'weight': 'Regular',
       'size': a.clockSize,
-      'color': Appearance.hex(a.clockColor),
+      'color': 'clock',
       'center_x': a.clockX,
       'baseline_y': a.clockY,
-      'batch_url': out.keys.firstWhere(
-        (k) => k.startsWith('font-clock-'),
-        orElse: () => 'font-clock.bmf',
-      ),
+      'batch_url':
+          '$base/${out.keys.firstWhere((k) => k.startsWith('font-clock-'), orElse: () => 'font-clock.bmf')}',
     },
     'date': {
       'family': a.dateFont?.split(Platform.pathSeparator).last ?? 'Sans',
       'weight': 'Regular',
       'size': a.dateSize,
-      'color': Appearance.hex(a.dateColor),
+      'color': 'date',
       'center_x': a.dateX,
       'baseline_y': a.dateY,
-      'batch_url': out.keys.firstWhere(
-        (k) => k.startsWith('font-date-'),
-        orElse: () => 'font-date.bmf',
-      ),
+      'batch_url':
+          '$base/${out.keys.firstWhere((k) => k.startsWith('font-date-'), orElse: () => 'font-date.bmf')}',
     },
   };
   out['appearance-v1.json'] = Uint8List.fromList(
     utf8.encode(const JsonEncoder.withIndent('  ').convert(manifest)),
+  );
+  out['palette.json'] = Uint8List.fromList(
+    utf8.encode(
+      const JsonEncoder.withIndent('  ')
+          .convert({'schema': 1, 'colors': palette}),
+    ),
   );
   return out;
 }

@@ -17,11 +17,29 @@ class CompanionApp extends StatelessWidget {
   const CompanionApp({super.key});
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Esspressive OS',
+    title: 'EspOS Tether',
     theme: ThemeData(
-      colorSchemeSeed: const Color(0xff8bd5ca),
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xff8bd5ca),
+        brightness: Brightness.dark,
+        surface: const Color(0xff11151d),
+      ),
       brightness: Brightness.dark,
       useMaterial3: true,
+      scaffoldBackgroundColor: const Color(0xff0b0e14),
+      cardTheme: CardThemeData(
+        color: const Color(0xff121720),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: Color(0xff252d3a)),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xff0d1118),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
     ),
     home: const Studio(),
   );
@@ -36,8 +54,12 @@ class Studio extends StatefulWidget {
 class _StudioState extends State<Studio> {
   final appearance = Appearance.defaults();
   final host = TextEditingController();
+  final assetHost = TextEditingController(
+    text: 'https://raw.githubusercontent.com/ramithu2024-blip/EsspressiveOS-assets/main',
+  );
   Uint8List? wallpaper;
   String status = 'Ready · assets are generated locally';
+  Map<String, dynamic>? deviceInfo;
   bool busy = false;
   WifiPreviewState wifiState = WifiPreviewState.secured;
   bool companionConnected = false;
@@ -103,7 +125,11 @@ class _StudioState extends State<Studio> {
     try {
       final dir = await getDirectoryPath();
       if (dir == null) return;
-      final files = await buildAssets(appearance, wallpaper);
+      final files = await buildAssets(
+        appearance,
+        wallpaper,
+        assetBaseUrl: assetHost.text,
+      );
       final out = Directory('$dir/esspressive-assets');
       await out.create(recursive: true);
       for (final entry in files.entries) {
@@ -140,10 +166,31 @@ class _StudioState extends State<Studio> {
     }
   }
 
+  Future<void> identifyDevice() async {
+    final uri = Uri.tryParse(host.text.trim());
+    if (uri == null || uri.scheme != 'https') {
+      setState(() => status = 'Device URL must use HTTPS');
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      final info = await DeviceApi(uri).getDeviceInfo();
+      setState(() {
+        deviceInfo = info;
+        status =
+            'Device identity received; compare its ID with the device label.';
+      });
+    } catch (e) {
+      setState(() => status = 'Discovery failed: $e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Esspressive OS Studio'),
+      title: const Text('EspOS Tether'),
       actions: [
         Padding(
           padding: const EdgeInsets.all(12),
@@ -158,8 +205,18 @@ class _StudioState extends State<Studio> {
     body: LayoutBuilder(
       builder: (context, box) {
         final controls = ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
           children: [
+            const Text(
+              'Device appearance',
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Tune the clock face and preview status icons',
+              style: TextStyle(color: Theme.of(context).colorScheme.outline),
+            ),
+            const SizedBox(height: 20),
             const Text(
               'Appearance',
               style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
@@ -245,13 +302,12 @@ class _StudioState extends State<Studio> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Companion app connected (simulator)'),
+              title: const Text('Companion connectivity'),
+              subtitle: const Text('Simulator only · no device connection'),
               value: companionConnected,
               onChanged: (value) => setState(() => companionConnected = value),
             ),
-            const Text(
-              'Status bar · no panels, borders, separators, or notifications',
-            ),
+            const Text('Status icons · preview-only controls'),
             _statusColor('Wi-Fi icon colour', true),
             _slider(
               'Wi-Fi glyph size',
@@ -381,6 +437,27 @@ class _StudioState extends State<Studio> {
               'Device · HTTPS only',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
             ),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.devices_other),
+                title: const Text('EspOS Tether · 0.2.0-alpha'),
+                subtitle: Text(
+                  deviceInfo == null
+                      ? 'Device not connected'
+                      : 'Firmware ${deviceInfo!['firmware_version'] ?? 'unknown'} · '
+                            '${deviceInfo!['hardware_profile'] ?? 'unknown'} · '
+                            'ID ${deviceInfo!['device_id'] ?? 'unknown'}',
+                ),
+              ),
+            ),
+            TextField(
+              controller: assetHost,
+              decoration: const InputDecoration(
+                labelText: 'HTTPS asset base URL',
+                helperText: 'Any HTTPS host serving the exported files',
+              ),
+            ),
+            const SizedBox(height: 8),
             TextField(
               controller: host,
               decoration: const InputDecoration(
@@ -393,6 +470,18 @@ class _StudioState extends State<Studio> {
               onPressed: busy ? null : push,
               icon: const Icon(Icons.sync),
               label: const Text('Send appearance settings'),
+            ),
+            OutlinedButton.icon(
+              onPressed: busy ? null : identifyDevice,
+              icon: const Icon(Icons.manage_search),
+              label: const Text('Identify device'),
+            ),
+            const ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Backup & recovery'),
+              subtitle: Text(
+                'Unavailable until an authenticated USB recovery protocol is implemented.',
+              ),
             ),
             const SizedBox(height: 12),
             Text(status, style: Theme.of(context).textTheme.bodySmall),
@@ -423,11 +512,17 @@ class _StudioState extends State<Studio> {
           ],
         );
         final preview = Center(
-          child: CircularPreview(
-            appearance: appearance,
-            wallpaper: wallpaper,
-            wifiState: wifiState,
-            companionConnected: companionConnected,
+          child: Card(
+            margin: const EdgeInsets.all(24),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: CircularPreview(
+                appearance: appearance,
+                wallpaper: wallpaper,
+                wifiState: wifiState,
+                companionConnected: companionConnected,
+              ),
+            ),
           ),
         );
         return box.maxWidth > 850

@@ -8,6 +8,8 @@ class DeviceApi {
     if (base.scheme != 'https') throw ArgumentError('HTTPS is required');
   }
   final Uri base;
+  Future<Map<String, dynamic>> getDeviceInfo() =>
+      _request('GET', '/api/v1/device');
   Future<Map<String, dynamic>> getSettings() =>
       _request('GET', '/api/v1/settings');
   Future<void> putSettings(Map<String, Object?> settings) async {

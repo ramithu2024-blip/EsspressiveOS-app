@@ -1,4 +1,4 @@
-package com.example.esspressiveos_app
+package com.esspressiveos.tether
 
 import io.flutter.embedding.android.FlutterActivity
 

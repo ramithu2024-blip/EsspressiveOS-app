@@ -1,11 +1,11 @@
-# Esspressive OS Studio
+# EspOS Tether
 
-A shared Flutter companion for Android and Linux desktop. It edits the
-appearance of the Esspressive OS 240×240 clock, previews it in a circular
+**EspOS Tether** is a shared Flutter companion for Android and Linux desktop. It edits the
+appearance of the EspOS 240×240 clock, previews it in a circular
 display, imports local TTF/OTF fonts, rasterizes clock/date text and official
 Nerd Font status glyphs into antialiased BMF1/BMF2 batches without Pillow, converts wallpapers to RGB565
 big-endian, and exports a deployable asset bundle with SHA-256 content names.
-It never asks for, saves, or transmits Wi-Fi credentials.
+The appearance editor never asks for, saves, or transmits Wi-Fi credentials.
 
 ## Run and build
 
@@ -29,15 +29,16 @@ Import a font for each face; optionally override the icon font; choose an image
 if desired; adjust colors, size and positions while observing the 240×240
 circular preview. The simulator's Wi-Fi dropdown previews connected,
 disconnected, and configuring states. **Export assets** writes
-`esspressive-assets/appearance-v1.json`, `font-clock-<sha256>.bmf`,
+`esspressive-assets/appearance-v1.json`, `palette.json`, four palette-value
+documents, `font-clock-<sha256>.bmf`,
 `font-date-<sha256>.bmf`, seven content-hashed `icon-nf-md-<name>-<sha256>.bmf`
 batches, and optionally
 `wallpaper-<sha256>.rgb565be`. Text batches use BMF1; supplementary Nerd Font
 codepoints use BMF2 with 32-bit Unicode records. Files are
 generated on-device/host locally; no font or wallpaper upload is performed.
-Publish the files to an HTTPS asset host and ensure the manifest's batch and
-wallpaper URLs point to those hosted files before using it as a firmware
-manifest. RGB565 output is exactly 240×240×2 bytes, big-endian per pixel.
+Choose any HTTPS asset base URL in the export panel. Publish the complete bundle
+at that location before using it as a firmware manifest. RGB565 output is
+exactly 240×240×2 bytes, big-endian per pixel.
 
 The firmware's canonical asset tooling, schema and existing default assets are
 in [EsspressiveOS-assets](https://github.com/ramithu2024-blip/EsspressiveOS-assets).
@@ -54,31 +55,23 @@ companion app/generator environment and is never included in device exports.
 The bundled fallback font's upstream licensing terms are in
 `assets/fonts/NERD_FONTS_LICENSE.txt`.
 
-## Device API (assumption / coordination contract)
+## Device connection status
 
-The current firmware has not yet implemented a REST API; it exposes its setup
-portal only. This client therefore defines the proposed **versioned v1** API
-contract and does not claim compatibility with a device until firmware support
-is added. The client enforces HTTPS and uses JSON:
-
-* `GET /api/v1/settings` → settings object
-* `PUT /api/v1/settings` with `{schema:1, timezone:"Australia/Sydney",
-  clock:{size,color,center_x,baseline_y}, date:{size,color,center_x,baseline_y}}`
-  → 2xx JSON response (or empty body)
-* Device appearance settings must not include Wi-Fi credentials. No Wi-Fi
-  provisioning endpoint is exposed by this app.
-
-Timezone uses a supported IANA name; the device translates it into POSIX rules
-and handles daylight-saving transitions automatically. This API currently
-transmits timezone and appearance settings only. Exported appearance
-assets must be published separately to an HTTPS host; the device's
-`wallpaper_url` and each `batch_url` in `appearance-v1.json` must be absolute
-HTTPS URLs (the exported bundle uses content-addressed local filenames until
-published). The firmware asset manifest remains schema 1 and BMF1 version 1.
+The identity panel shows the Tether version and can request `GET
+/api/v1/device`, which returns a stable device ID, hardware profile, chip
+revision, firmware version, and protocol version. The firmware currently
+exposes this endpoint only on its plaintext first-boot recovery server; Tether
+requires HTTPS, so live discovery is not yet available. Settings writes, USB
+provisioning, and authenticated companion sessions need a paired transport.
+Wi-Fi credentials are not sent over the open setup network. The Backup &
+Restore card is informational until the USB recovery protocol and verified
+backup format exist.
 
 ## Verification
 
-Automated tests cover settings serialization and HTTP rejection. The BMF1
+Automated tests cover settings serialization, HTTPS rejection, palette hosting,
+and BMF1/BMF2 generation. The BMF1
 generator uses Flutter's font engine for glyph coverage and computes the same
-CRC32 and little-endian records as firmware. Real device API integration cannot
-be verified until firmware implements the documented endpoints.
+CRC32 and little-endian records as firmware. Real device integration and
+provisioning cannot be verified until firmware implements an authenticated
+pairing/USB protocol.
