@@ -68,9 +68,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(actions.lastSet, ('appearance.accent_color', '#336699', false));
       expect(
-        tester.widget<TextField>(
-          find.widgetWithText(TextField, 'device_name'),
-        ).enabled,
+        tester
+            .widget<TextField>(find.widgetWithText(TextField, 'device_name'))
+            .enabled,
         isFalse,
       );
     },
@@ -104,7 +104,7 @@ void main() {
     expect(actions.lastSet, isNull);
   });
 
-  testWidgets('backup and restore remain disabled without a device contract', (
+  testWidgets('backup and restore remain disabled without a paired device', (
     tester,
   ) async {
     const transport = UnavailableBackupRecoveryTransport();
@@ -129,10 +129,49 @@ void main() {
       isNull,
     );
     expect(
-      find.textContaining('No backup payload is fabricated'),
+      find.textContaining('Full-flash backup/restore is not supported'),
       findsOneWidget,
     );
   });
+
+  testWidgets('paired backup restore requires explicit confirmation', (
+    tester,
+  ) async {
+    final transport = _AvailableBackupTransport();
+    await tester.pumpWidget(
+      MaterialApp(home: BackupRecoveryPage(transport: transport)),
+    );
+    expect(
+      find.text('Authenticated device backup and restore'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Restore device backup'));
+    await tester.pumpAndSettle();
+    expect(transport.restores, 0);
+    await tester.tap(find.text('Restore settings'));
+    await tester.pumpAndSettle();
+    expect(transport.restores, 1);
+    expect(find.textContaining('settings restored'), findsOneWidget);
+  });
+}
+
+class _AvailableBackupTransport implements BackupRecoveryTransport {
+  int restores = 0;
+
+  @override
+  bool get available => true;
+
+  @override
+  String get unavailableReason => '';
+
+  @override
+  Future<String> exportBackup() async => 'settings exported';
+
+  @override
+  Future<String> restoreBackup() async {
+    restores++;
+    return 'settings restored';
+  }
 }
 
 class _FakeThemeActions implements RuntimeConfigActions {

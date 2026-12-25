@@ -1,15 +1,127 @@
 import 'package:flutter_test/flutter_test.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' show MaterialApp, TextFormField;
+import 'package:flutter/widgets.dart' show Scrollable;
+import 'package:espos_tether/src/serial_protocol.dart';
+import 'package:espos_tether/src/tether_transport.dart';
 import 'package:espos_tether/src/appearance.dart';
 import 'package:espos_tether/src/bmf.dart';
 import 'package:espos_tether/src/device_api.dart';
-import 'package:espos_tether/main.dart' show WifiPreviewState;
+import 'package:espos_tether/src/setup_wizard.dart';
+import 'package:espos_tether/main.dart' show CompanionApp, WifiPreviewState;
 
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:convert';
 
 void main() {
+  test('serial protocol frames commands, output and unsolicited debug', () async {
+    final sent = <String>[];
+    final output = <String>[];
+    final debug = <String>[];
+    final errors = <String>[];
+    final progress = <(int, int)>[];
+    final protocol = SerialProtocol(
+      sent.add,
+      onOutput: (_, data) => output.add(data),
+      onDebug: debug.add,
+      onError: (message) => errors.add(message['error'] as String),
+      onProgress: (received, total) => progress.add((received, total)),
+    );
+    protocol.hello('device-1', 'approved-token');
+    expect(jsonDecode(sent.single), {
+      'v': 1,
+      'type': 'hello',
+      'device_id': 'device-1',
+      'token': 'approved-token',
+    });
+    final pending = protocol.command('status');
+    expect(jsonDecode(sent.last), {
+      'v': 1,
+      'type': 'command',
+      'id': 1,
+      'line': 'status',
+    });
+    protocol.addData(
+      '{"v":1,"type":"debug","data":"boot"}\n'
+      '{"v":1,"type":"output","id":1,"data":"ok"}\n',
+    );
+    expect(await pending, 'ok');
+    expect(output, ['ok']);
+    expect(debug, ['boot']);
+    protocol.addData('{"v":1,"type":"error","error":"pairing rejected"}\n');
+    expect(errors, ['pairing rejected']);
+    protocol.addData(
+      '{"v":1,"type":"progress","phase":"ota","received":1024,"total":4096}\n',
+    );
+    expect(progress, [(1024, 4096)]);
+  });
+  test(
+    'paired-device identity validates its stable ID and certificate pin',
+    () {
+      final fingerprint = List.filled(64, 'a').join();
+      final identity = TetherDeviceIdentity.fromJson({
+        'device_id': 'aabbccddeeff',
+        'tls_fingerprint_sha256': fingerprint,
+        'firmware_version': '0.2.0',
+      });
+      expect(identity.deviceId, 'aabbccddeeff');
+      expect(identity.fingerprint, fingerprint);
+      expect(
+        () => TetherDeviceIdentity.fromJson({
+          'device_id': 'not-a-device',
+          'tls_fingerprint_sha256': fingerprint,
+        }),
+        throwsFormatException,
+      );
+    },
+  );
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('device setup wizard explains USB-only credential provisioning', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const CompanionApp());
+    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.text('First-time setup wizard · USB only'),
+      500,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('First-time setup wizard · USB only'));
+    await tester.pumpAndSettle();
+    expect(find.text('Set up your EspOS device'), findsOneWidget);
+    expect(find.text('Set up over USB'), findsOneWidget);
+    expect(find.text('Wi-Fi network name (SSID)'), findsOneWidget);
+    expect(
+      find.textContaining('private, non-echo prompts'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('never sends setup credentials through the recovery Wi-Fi'),
+      findsOneWidget,
+    );
+  });
+  testWidgets('setup failure is visible and non-secret SSID remains available', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SetupWizard(
+          ports: const ['/dev/usb-test'],
+          selectedPort: '/dev/usb-test',
+          onPortChanged: (_) {},
+          onRefreshPorts: () async {},
+          onSubmit: (_) async => throw StateError('device rejected setup'),
+        ),
+      ),
+    );
+    await tester.enterText(find.byType(TextFormField).first, 'Home Network');
+    await tester.tap(find.text('Set up over USB'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Setup failed: Bad state:'), findsOneWidget);
+    final fields = tester.widgetList<TextFormField>(find.byType(TextFormField));
+    expect(fields.single.controller!.text, 'Home Network');
+  });
   test('Wi-Fi icon codepoints match the Nerd Fonts mappings', () {
     expect(wifi, 0xf05a9);
     expect(wifiLock, 0xf16bf);

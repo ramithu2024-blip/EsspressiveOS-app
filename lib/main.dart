@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -7,8 +8,14 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import 'src/appearance.dart';
+import 'src/backup_recovery.dart';
 import 'src/bmf.dart';
-import 'src/device_api.dart';
+import 'src/runtime_config_actions.dart';
+import 'src/runtime_config_console.dart';
+import 'src/serial_protocol.dart';
+import 'src/setup_wizard.dart';
+import 'src/tether_transport.dart';
+import 'src/theme_manager.dart';
 import 'src/wallpaper.dart';
 
 void main() => runApp(const CompanionApp());
@@ -54,15 +61,300 @@ class Studio extends StatefulWidget {
 class _StudioState extends State<Studio> {
   final appearance = Appearance.defaults();
   final host = TextEditingController();
+  final otaManifest = TextEditingController();
   final assetHost = TextEditingController(
     text: 'https://raw.githubusercontent.com/ramithu2024-blip/EsspressiveOS-assets/main',
   );
   Uint8List? wallpaper;
   String status = 'Ready · assets are generated locally';
   Map<String, dynamic>? deviceInfo;
+  final pairingStore = TetherPairingStore();
+  List<String> serialPorts = [];
+  List<TetherPairingCredentials> pairings = [];
+  TetherPairingCredentials? selectedPairing;
+  String? selectedSerialPort;
+  TetherUsbConnection? usbConnection;
+  TetherWebSocketConnection? wifiConnection;
   bool busy = false;
   WifiPreviewState wifiState = WifiPreviewState.secured;
   bool companionConnected = false;
+  double? otaProgress;
+
+  RuntimeConfigActions? get _runtimeActions {
+    final usb = usbConnection;
+    if (usb != null) return TetherRuntimeConfigActions(usb.command);
+    final wifi = wifiConnection;
+    if (wifi != null) return TetherRuntimeConfigActions(wifi.command);
+    return null;
+  }
+
+  Future<String?> _requestSecret(SerialSecretPrompt prompt) =>
+      showRuntimeSecretDialog(
+        context,
+        RuntimeSecretPrompt(
+          id: prompt.id,
+          field: prompt.field,
+          maxBytes: prompt.maxBytes,
+          confirm: prompt.confirm,
+          isConfirmation: prompt.isConfirmation,
+        ),
+      );
+
+  void _openRuntimeConfig() {
+    final actions = _runtimeActions;
+    if (actions == null) {
+      setState(
+        () => status = 'Connect by paired USB or authenticated WSS first',
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => RuntimeConfigConsole(actions: actions),
+      ),
+    );
+  }
+
+  void _openThemeManager() {
+    final actions = _runtimeActions;
+    if (actions == null) {
+      setState(
+        () => status = 'Connect by paired USB or authenticated WSS first',
+      );
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ThemeManagerPage(
+          actions: actions,
+          requestSecret: (prompt) => _requestSecret(
+            SerialSecretPrompt(
+              id: prompt.id,
+              field: prompt.field,
+              maxBytes: prompt.maxBytes,
+              confirm: prompt.confirm,
+              isConfirmation: prompt.isConfirmation,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openBackupRecovery() {
+    final actions = _runtimeActions;
+    final id = deviceInfo?['device_id'];
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BackupRecoveryPage(
+          transport: actions != null && id is String
+              ? RegistryBackupRecoveryTransport(actions: actions, deviceId: id)
+              : const UnavailableBackupRecoveryTransport(),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refreshPorts());
+    _loadPairings();
+  }
+
+  Future<void> _refreshPorts() async {
+    try {
+      final ports = await TetherUsbConnection.availablePorts();
+      if (!mounted) return;
+      setState(() {
+        serialPorts = ports;
+        if (!ports.contains(selectedSerialPort)) {
+          selectedSerialPort = ports.isEmpty ? null : ports.first;
+        }
+      });
+    } catch (error) {
+      if (mounted) setState(() => status = 'USB serial unavailable: $error');
+    }
+  }
+
+  Future<void> _loadPairings() async {
+    try {
+      final saved = await pairingStore.loadAll();
+      if (!mounted) return;
+      setState(() {
+        pairings = saved;
+        selectedPairing = saved.isEmpty ? null : saved.first;
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() => status = 'Could not load saved pairing: $error');
+      }
+    }
+  }
+
+  Future<void> _pairUsb({bool updateBusy = true}) async {
+    final address = selectedSerialPort;
+    if (address == null) {
+      setState(() => status = 'Connect the device by USB and refresh ports');
+      return;
+    }
+    if (updateBusy) setState(() => busy = true);
+    TetherUsbConnection? next;
+    try {
+      next = await TetherUsbConnection.open(address);
+      final identity = await next.identify();
+      final token = await next.readPairingToken();
+      await next.authenticate(identity.deviceId, token);
+      await pairingStore.save(identity, token);
+      final old = usbConnection;
+      usbConnection = next;
+      next = null;
+      await old?.close();
+      await _loadPairings();
+      if (host.text.trim().isEmpty &&
+          (identity.metadata['ipv4_address'] as String?)?.isNotEmpty == true) {
+        host.text = identity.metadata['ipv4_address'] as String;
+      }
+      setState(() {
+        selectedPairing = pairings.firstWhere(
+          (pairing) => pairing.deviceId == identity.deviceId,
+        );
+        deviceInfo = identity.metadata;
+        companionConnected = true;
+        status = 'Paired over USB · ${identity.deviceId}';
+      });
+    } catch (error) {
+      await next?.close();
+      setState(() => status = 'USB pairing failed: $error');
+    } finally {
+      if (updateBusy && mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _connectWifi() async {
+    final pairing = selectedPairing;
+    if (pairing == null) {
+      setState(() => status = 'Pair this device over USB before using Wi-Fi');
+      return;
+    }
+    final enteredHost = host.text.trim();
+    final uri = Uri.tryParse(
+      enteredHost.contains('://') ? enteredHost : 'wss://$enteredHost',
+    );
+    if (uri == null ||
+        !{'https', 'wss'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      setState(() => status = 'Enter a device host or HTTPS/WSS address');
+      return;
+    }
+    setState(() => busy = true);
+    TetherWebSocketConnection? next;
+    try {
+      next = await TetherWebSocketConnection.connect(
+        host: uri.host,
+        port: uri.hasPort ? uri.port : 443,
+        deviceId: pairing.deviceId,
+        expectedFingerprint: pairing.fingerprint,
+        pairingToken: pairing.token,
+        onProgress: (received, total) {
+          if (!mounted) return;
+          setState(() {
+            otaProgress = received / total;
+            status = 'Firmware update · ${(100 * received / total).round()}%';
+          });
+        },
+      );
+      final old = wifiConnection;
+      wifiConnection = next;
+      next = null;
+      await old?.close();
+      final result = await wifiConnection!.command('status');
+      setState(() {
+        companionConnected = true;
+        deviceInfo = {
+          'device_id': pairing.deviceId,
+          'firmware_version': 'paired device',
+          'hardware_profile': 'EspOS',
+        };
+        status = 'Authenticated WSS over Wi-Fi · $result';
+      });
+    } catch (error) {
+      await next?.close();
+      setState(() => status = 'Wi-Fi Tether connection failed: $error');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _disconnectTether() async {
+    final usb = usbConnection;
+    final wifi = wifiConnection;
+    usbConnection = null;
+    wifiConnection = null;
+    await usb?.close();
+    await wifi?.close();
+    if (mounted) {
+      setState(() {
+        companionConnected = false;
+        status = 'Tether disconnected';
+      });
+    }
+  }
+
+  Future<void> _installOta() async {
+    final connection = wifiConnection;
+    final url = Uri.tryParse(otaManifest.text.trim());
+    if (connection == null) {
+      setState(
+        () => status = 'Connect to the device over authenticated Wi-Fi first',
+      );
+      return;
+    }
+    if (url == null || url.scheme != 'https' || url.host.isEmpty) {
+      setState(() => status = 'Enter a valid HTTPS signed-manifest URL');
+      return;
+    }
+    setState(() {
+      busy = true;
+      otaProgress = 0;
+      status = 'Authorizing firmware update…';
+    });
+    try {
+      final auth = await connection.command(
+        'auth --prompt',
+        onPrompt: _requestSecret,
+      );
+      if (auth.startsWith('ERROR\t')) {
+        throw StateError(auth);
+      }
+      setState(() => status = 'Signed OTA starting…');
+      final result = await connection.command('ota ${url.toString()}');
+      if (!mounted) return;
+      setState(() {
+        otaProgress = 1;
+        status = '$result Reconnecting after device reboot…';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        otaProgress = null;
+        status = 'Firmware update failed safely: $error';
+      });
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(usbConnection?.close());
+    unawaited(wifiConnection?.close());
+    host.dispose();
+    otaManifest.dispose();
+    assetHost.dispose();
+    super.dispose();
+  }
 
   Future<void> pickFont(bool clock) async {
     final f = await openFile(
@@ -146,45 +438,105 @@ class _StudioState extends State<Studio> {
     }
   }
 
-  Future<void> push() async {
-    final uri = Uri.tryParse(host.text.trim());
-    if (uri == null || uri.scheme != 'https') {
-      setState(() => status = 'Device URL must use HTTPS');
-      return;
+  Future<void> _configureDevice(SetupCredentials credentials) async {
+    final ssid = credentials.ssid;
+    if (selectedSerialPort == null) {
+      throw StateError('Connect the device by USB and refresh ports');
     }
     setState(() => busy = true);
     try {
-      final api = DeviceApi(uri);
-      await api.putSettings(appearance.settingsJson());
-      setState(
-        () => status = 'Settings sent over HTTPS. Export assets and publish them to your configured asset host.',
+      if (usbConnection == null) {
+        await _pairUsb(updateBusy: false);
+        if (usbConnection == null) {
+          throw StateError('Could not pair with the device over USB');
+        }
+      }
+      final connection = usbConnection!;
+      final passwordSetup = await connection.command(
+        'set-edit-password --prompt',
+        onPrompt: _requestSecret,
       );
-    } catch (e) {
-      setState(() => status = 'Device API: $e');
+      final passwordAlreadySet = passwordSetup.toLowerCase().contains(
+        'already exists',
+      );
+      if (passwordSetup.startsWith('ERROR\t') && !passwordAlreadySet) {
+        throw StateError(passwordSetup.trim());
+      }
+      final authorization = await connection.command(
+        'auth --prompt',
+        onPrompt: _requestSecret,
+      );
+      if (authorization.startsWith('ERROR\t')) {
+        throw StateError(authorization.trim());
+      }
+      final actions = TetherRuntimeConfigActions(connection.command);
+      final configuredSsid = await actions.set(
+        'wifi.ssid',
+        ssid,
+        persist: true,
+      );
+      if (configuredSsid.output.startsWith('ERROR\t')) {
+        throw StateError(configuredSsid.output);
+      }
+      final configuredWifi = await actions.setSecret(
+        'wifi.password',
+        persist: true,
+        requestSecret: (prompt) => _requestSecret(
+          SerialSecretPrompt(
+            id: prompt.id,
+            field: prompt.field,
+            maxBytes: prompt.maxBytes,
+            confirm: prompt.confirm,
+          ),
+        ),
+      );
+      if (configuredWifi.output.startsWith('ERROR\t')) {
+        throw StateError(configuredWifi.output);
+      }
+      final timezone = await actions.set(
+        'timezone',
+        appearance.timezone,
+        persist: true,
+      );
+      if (timezone.output.startsWith('ERROR\t')) {
+        throw StateError(timezone.output);
+      }
+      setState(() {
+        status =
+            'Setup saved securely on the device. It is connecting to "$ssid"; '
+            'connect Tether over Wi-Fi when the device is online.';
+        host.text = deviceInfo?['ipv4_address'] as String? ?? host.text;
+      });
+    } catch (error) {
+      if (mounted) setState(() => status = 'Device setup failed: $error');
+      rethrow;
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() => busy = false);
+      }
     }
   }
 
-  Future<void> identifyDevice() async {
-    final uri = Uri.tryParse(host.text.trim());
-    if (uri == null || uri.scheme != 'https') {
-      setState(() => status = 'Device URL must use HTTPS');
-      return;
-    }
-    setState(() => busy = true);
-    try {
-      final info = await DeviceApi(uri).getDeviceInfo();
-      setState(() {
-        deviceInfo = info;
-        status =
-            'Device identity received; compare its ID with the device label.';
-      });
-    } catch (e) {
-      setState(() => status = 'Discovery failed: $e');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
+  Future<void> _showSetupWizard() async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !busy,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => SetupWizard(
+          ports: serialPorts,
+          selectedPort: selectedSerialPort,
+          onPortChanged: (port) {
+            setState(() => selectedSerialPort = port);
+            refresh(() {});
+          },
+          onRefreshPorts: () async {
+            await _refreshPorts();
+            refresh(() {});
+          },
+          onSubmit: _configureDevice,
+        ),
+      ),
+    );
   }
 
   @override
@@ -434,7 +786,7 @@ class _StudioState extends State<Studio> {
             ),
             const Divider(height: 32),
             const Text(
-              'Device · HTTPS only',
+              'Secure device connection',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
             ),
             Card(
@@ -443,7 +795,7 @@ class _StudioState extends State<Studio> {
                 title: const Text('EspOS Tether · 0.2.0-alpha'),
                 subtitle: Text(
                   deviceInfo == null
-                      ? 'Device not connected'
+                      ? 'Not connected · pair over USB first'
                       : 'Firmware ${deviceInfo!['firmware_version'] ?? 'unknown'} · '
                             '${deviceInfo!['hardware_profile'] ?? 'unknown'} · '
                             'ID ${deviceInfo!['device_id'] ?? 'unknown'}',
@@ -461,26 +813,113 @@ class _StudioState extends State<Studio> {
             TextField(
               controller: host,
               decoration: const InputDecoration(
-                labelText: 'Device base URL',
-                hintText: 'https://device.example',
+                labelText: 'Device host or address',
+                hintText: '192.168.1.50',
               ),
             ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: busy ? null : push,
-              icon: const Icon(Icons.sync),
-              label: const Text('Send appearance settings'),
+            if (serialPorts.isNotEmpty)
+              DropdownButtonFormField<String>(
+                initialValue: selectedSerialPort,
+                decoration: const InputDecoration(labelText: 'USB serial port'),
+                items: serialPorts
+                    .map(
+                      (port) =>
+                          DropdownMenuItem(value: port, child: Text(port)),
+                    )
+                    .toList(),
+                onChanged: (port) => setState(() => selectedSerialPort = port),
+              ),
+            TextButton.icon(
+              onPressed: busy ? null : _refreshPorts,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Refresh USB devices'),
             ),
             OutlinedButton.icon(
-              onPressed: busy ? null : identifyDevice,
-              icon: const Icon(Icons.manage_search),
-              label: const Text('Identify device'),
+              onPressed: busy ? null : _showSetupWizard,
+              icon: const Icon(Icons.install_mobile),
+              label: const Text('First-time setup wizard · USB only'),
+            ),
+            if (pairings.isNotEmpty)
+              DropdownButtonFormField<TetherPairingCredentials>(
+                initialValue: selectedPairing,
+                decoration: const InputDecoration(labelText: 'Paired device'),
+                items: pairings
+                    .map(
+                      (pairing) => DropdownMenuItem(
+                        value: pairing,
+                        child: Text(pairing.deviceId),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (pairing) =>
+                    setState(() => selectedPairing = pairing),
+              ),
+            OutlinedButton.icon(
+              onPressed: busy ? null : _pairUsb,
+              icon: const Icon(Icons.usb),
+              label: const Text('Pair and connect by USB'),
+            ),
+            OutlinedButton.icon(
+              onPressed: busy ? null : _connectWifi,
+              icon: const Icon(Icons.wifi),
+              label: const Text('Connect securely over Wi-Fi'),
+            ),
+            OutlinedButton.icon(
+              onPressed: busy || _runtimeActions == null
+                  ? null
+                  : _openRuntimeConfig,
+              icon: const Icon(Icons.tune),
+              label: const Text('Runtime settings & terminal'),
+            ),
+            OutlinedButton.icon(
+              onPressed: busy || _runtimeActions == null
+                  ? null
+                  : _openThemeManager,
+              icon: const Icon(Icons.palette_outlined),
+              label: const Text('Theme sources'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _openBackupRecovery,
+              icon: const Icon(Icons.backup_outlined),
+              label: const Text('Backup & recovery'),
+            ),
+            TextButton.icon(
+              onPressed: busy ? null : _disconnectTether,
+              icon: const Icon(Icons.link_off),
+              label: const Text('Disconnect Tether'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: otaManifest,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(
+                labelText: 'Signed OTA manifest (HTTPS)',
+                helperText: 'Firmware and manifest must be signed for this device build',
+              ),
+            ),
+            FilledButton.icon(
+              onPressed: busy ? null : _installOta,
+              icon: const Icon(Icons.system_update_alt),
+              label: const Text('Install signed firmware'),
+            ),
+            if (otaProgress != null) ...[
+              LinearProgressIndicator(value: otaProgress),
+              const SizedBox(height: 6),
+            ],
+            const SizedBox(height: 8),
+            const ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Publish appearance settings'),
+              subtitle: Text(
+                'Not available over the current device protocol. Export assets, '
+                'host them over HTTPS, then configure the firmware manifest.',
+              ),
             ),
             const ListTile(
               contentPadding: EdgeInsets.zero,
               title: Text('Backup & recovery'),
               subtitle: Text(
-                'Unavailable until an authenticated USB recovery protocol is implemented.',
+                'Blocked: no authenticated device backup or restore endpoint is in the shared contract.',
               ),
             ),
             const SizedBox(height: 12),
@@ -505,10 +944,6 @@ class _StudioState extends State<Studio> {
               }),
             ),
             const SizedBox(height: 12),
-            const Text(
-              'Wi-Fi credentials are never requested, stored, or transmitted.',
-              style: TextStyle(color: Colors.tealAccent),
-            ),
           ],
         );
         final preview = Center(

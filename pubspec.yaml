@@ -32,6 +32,11 @@ dependencies:
     sdk: flutter
   file_selector: ^1.0.3
   crypto: ^3.0.6
+  bonsoir: ^7.1.6
+  flutter_secure_storage: ^10.3.4
+  flutter_libserialport:
+    path: third_party/flutter_libserialport
+  usb_serial: ^0.6.0
 
 dev_dependencies:
   flutter_test:

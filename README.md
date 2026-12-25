@@ -5,7 +5,9 @@ appearance of the EspOS 240×240 clock, previews it in a circular
 display, imports local TTF/OTF fonts, rasterizes clock/date text and official
 Nerd Font status glyphs into antialiased BMF1/BMF2 batches without Pillow, converts wallpapers to RGB565
 big-endian, and exports a deployable asset bundle with SHA-256 content names.
-The appearance editor never asks for, saves, or transmits Wi-Fi credentials.
+The appearance editor does not handle Wi-Fi credentials. The separate
+first-time installation wizard can send them directly to a USB-paired device;
+credentials are not persisted by the companion app.
 
 ## Run and build
 
@@ -57,21 +59,49 @@ The bundled fallback font's upstream licensing terms are in
 
 ## Device connection status
 
-The identity panel shows the Tether version and can request `GET
-/api/v1/device`, which returns a stable device ID, hardware profile, chip
-revision, firmware version, and protocol version. The firmware currently
-exposes this endpoint only on its plaintext first-boot recovery server; Tether
-requires HTTPS, so live discovery is not yet available. Settings writes, USB
-provisioning, and authenticated companion sessions need a paired transport.
-Wi-Fi credentials are not sent over the open setup network. The Backup &
-Restore card is informational until the USB recovery protocol and verified
-backup format exist.
+The v1 JSON-lines protocol is implemented for USB serial at 115200 baud and
+authenticated WSS at `wss://<device>:443/api/v1/serial`. Pair each device over
+USB first: Tether reads the device ID, SHA-256 TLS certificate fingerprint,
+and pairing token over the attached serial console, authenticates, and stores
+the pairing in platform secure storage. Wi-Fi connections require a saved
+pairing and enforce the exact certificate fingerprint; there is no
+accept-any-certificate or cleartext fallback. The firmware also exposes
+`GET /api/v1/device` for device metadata.
+
+The Linux desktop build uses libserialport; Android uses the Android USB host
+serial API and prompts for USB access. Refresh the USB device list after
+connecting the board. The Wi-Fi host field accepts a device hostname/IP, with
+an optional port. Bonjour/mDNS discovery is not wired into this UI yet.
+
+For first-time installation, open **First-time setup wizard · USB only** and
+select the connected USB device. The device requests admin and Wi-Fi passwords
+in private, obscured prompts; values use dedicated secret frames and never enter
+shell text or command history. SSID and timezone settings use the shared config
+registry. Credentials travel only over paired USB and are never sent through the
+recovery AP.
+
+**Runtime settings & terminal** exposes the device registry's list/get/set/reset,
+diff/save operations and the remote shell over paired USB or authenticated WSS.
+Firmware owns validation and persistence. **Theme sources** edits the supported
+manifest/repository/branch registry keys. Unsupported registry entries remain
+visible but disabled.
+
+**Backup & recovery** exports and restores non-secret settings through the
+paired authenticated USB/WSS registry connection. Backups are tied to the
+device ID; Wi-Fi/admin credentials and raw flash contents are excluded. Restore
+is confirmed and applies settings sequentially, so an interruption can leave a
+partial restore. Full-flash backup/restore is not supported, and Tether never
+sends backup requests to the recovery AP.
+Appearance editing in the visual preview remains local unless supported
+appearance registry entries are reported by the device. Production OTA trust
+still needs a separately provisioned production signing root.
 
 ## Verification
 
-Automated tests cover settings serialization, HTTPS rejection, palette hosting,
-and BMF1/BMF2 generation. The BMF1
+Automated tests cover JSON-lines secret prompting/cancellation, the runtime
+config UI and output codec, theme management, backup/recovery gating,
+setup wizard, settings serialization, HTTPS rejection, palette hosting, and
+BMF1/BMF2 generation. The BMF1
 generator uses Flutter's font engine for glyph coverage and computes the same
-CRC32 and little-endian records as firmware. Real device integration and
-provisioning cannot be verified until firmware implements an authenticated
-pairing/USB protocol.
+CRC32 and little-endian records as firmware. Hardware checks are documented in
+the firmware OTA safety notes.
