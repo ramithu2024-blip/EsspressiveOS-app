@@ -44,6 +44,30 @@ void main() {
   );
 
   test(
+    'physical USB runtime registry exposes settings needed for safe backup',
+    () async {
+      final connection = await TetherUsbConnection.open(_usbPort);
+      try {
+        final identity = await connection.identify();
+        final token = await connection.readPairingToken();
+        await connection.authenticate(identity.deviceId, token);
+        final registry = await connection.command('config list');
+        expect(registry, contains('OK\tlist'));
+        expect(registry, contains('clock.format\tenum\twritable'));
+        expect(registry, contains('wifi.password\tsecret\twritable,sensitive'));
+        final value = await connection.command('config get clock.format');
+        expect(value, matches(RegExp(r'OK\tget\tclock\.format\t(12h|24h)')));
+      } finally {
+        await connection.close();
+      }
+    },
+    skip: _usbPort.isEmpty
+        ? 'Set ESPOS_TETHER_USB_PORT for hardware tests'
+        : null,
+    timeout: const Timeout(Duration(seconds: 30)),
+  );
+
+  test(
     'physical pinned WSS pairing and authenticated diagnostics',
     () async {
       final (identity, token) = await _pairOverUsb();

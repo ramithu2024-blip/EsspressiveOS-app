@@ -148,7 +148,19 @@ class _StudioState extends State<Studio> {
       MaterialPageRoute<void>(
         builder: (_) => BackupRecoveryPage(
           transport: actions != null && id is String
-              ? RegistryBackupRecoveryTransport(actions: actions, deviceId: id)
+              ? RegistryBackupRecoveryTransport(
+                  actions: actions,
+                  deviceId: id,
+                  requestSecret: (prompt) => _requestSecret(
+                    SerialSecretPrompt(
+                      id: prompt.id,
+                      field: prompt.field,
+                      maxBytes: prompt.maxBytes,
+                      confirm: prompt.confirm,
+                      isConfirmation: prompt.isConfirmation,
+                    ),
+                  ),
+                )
               : const UnavailableBackupRecoveryTransport(),
         ),
       ),

@@ -20,10 +20,12 @@ class RegistryBackupRecoveryTransport implements BackupRecoveryTransport {
   const RegistryBackupRecoveryTransport({
     required this.actions,
     required this.deviceId,
+    required this.requestSecret,
   });
 
   final RuntimeConfigActions actions;
   final String deviceId;
+  final RuntimeSecretInput requestSecret;
 
   String _digest(Map<String, dynamic> settings) {
     final sorted = Map.fromEntries(
@@ -113,6 +115,12 @@ class RegistryBackupRecoveryTransport implements BackupRecoveryTransport {
     final fields = await actions.list();
     final byKey = {for (final field in fields) field.key: field};
     final applied = <String>[];
+    final authorization = await actions.authorize(requestSecret);
+    if (authorization.output.startsWith('ERROR\t')) {
+      throw StateError(
+        'Admin authorization was not granted; no settings changed.',
+      );
+    }
     for (final entry in settings.entries) {
       final field = byKey[entry.key];
       if (entry.value is! String ||
